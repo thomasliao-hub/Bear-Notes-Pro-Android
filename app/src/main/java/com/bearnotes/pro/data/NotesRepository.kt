@@ -15,21 +15,15 @@ class NotesRepository(private val dao: NoteDao) {
     suspend fun save(note: Note, title: String, body: String) {
         val now = System.currentTimeMillis()
         dao.upsert(note.copy(title = title.ifBlank { "无标题" }, preview = body.take(120), markdownCache = body,
-            documentJson = "{\"version\":1,\"format\":\"markdown-backed-blocks\",\"markdown\":${body.jsonQuoted()}}",
+            documentJson = "{\"version\":1,\"format\":\"markdown-backed-blocks\",\"markdown\":" + body.jsonQuoted() + "}",
             updatedAt = now, revision = note.revision + 1))
     }
     suspend fun trash(id: String) = dao.moveToTrash(id, System.currentTimeMillis())
 }
 
-private fun String.jsonQuoted(): String = buildString {
-    append('\"')
-    this@jsonQuoted.forEach { c -> when (c) {
-        '\\\\' -> append("\\\\\\\\")
-        '\"' -> append("\\\\\"")
-        '\\n' -> append("\\\\n")
-        '\\r' -> append("\\\\r")
-        '\\t' -> append("\\\\t")
-        else -> if (c.code < 0x20) append("\\\\u%04x".format(c.code)) else append(c)
-    } }
-    append('\"')
-}
+private fun String.jsonQuoted(): String =
+    "\"" + replace("\\", "\\\\")
+        .replace("\"", "\\\"")
+        .replace("\n", "\\n")
+        .replace("\r", "\\r")
+        .replace("\t", "\\t") + "\""
