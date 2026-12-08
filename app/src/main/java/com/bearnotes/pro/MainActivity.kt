@@ -1,6 +1,10 @@
 package com.bearnotes.pro
 
 import android.os.Bundle
+import android.util.Log
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -46,9 +50,21 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: NotesRepository
     private var activeNote by mutableStateOf<Note?>(null)
     private var notes by mutableStateOf<List<Note>>(emptyList())
+    private var uiError by mutableStateOf<String?>(null)
+    private var previousCrash by mutableStateOf<String?>(null)
+
+    private fun installCrashRecorder() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try { filesDir.resolve("last-crash.txt").writeText(Log.getStackTraceString(error)) } catch (_: Throwable) { }
+            previous?.uncaughtException(thread, error)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installCrashRecorder()
         super.onCreate(savedInstanceState)
+        previousCrash = runCatching { filesDir.resolve("last-crash.txt").takeIf { it.exists() }?.readText() }.getOrNull()
         repository = NotesRepository(AppDatabase.get(this).noteDao())
         lifecycleScope.launch {
             repository.activeNotes().collectLatest { notes = it }
@@ -61,11 +77,27 @@ class MainActivity : ComponentActivity() {
                 BearApp(
                     notes = notes,
                     activeNote = activeNote,
-                    onOpen = { id -> lifecycleScope.launch { activeNote = repository.get(id) } },
-                    onCreate = { lifecycleScope.launch { activeNote = repository.get(repository.create()) } },
+                    onOpen = { id -> lifecycleScope.launch {
+                        runCatching { repository.get(id) }.onSuccess { note ->
+                            if (note == null) uiError = "这条笔记已不存在，请返回列表刷新。" else activeNote = note
+                        }.onFailure { error -> uiError = Log.getStackTraceString(error) }
+                    } },
+                    onCreate = { lifecycleScope.launch {
+                        runCatching { repository.create() }.mapCatching { repository.get(it) }
+                            .onSuccess { note -> if (note == null) uiError = "笔记创建后未能读取，请重试。" else activeNote = note }
+                            .onFailure { error -> uiError = Log.getStackTraceString(error) }
+                    } },
                     onClose = { activeNote = null },
                     onSave = { title, body -> activeNote?.let { n -> lifecycleScope.launch { repository.save(n, title, body); activeNote = repository.get(n.id) } } },
-                    onTrash = { activeNote?.let { n -> lifecycleScope.launch { repository.trash(n.id); activeNote = null } } }
+                    onTrash = { activeNote?.let { n -> lifecycleScope.launch { repository.trash(n.id); activeNote = null } } },
+                    errorText = uiError,
+                    onDismissError = { uiError = null },
+                    crashText = previousCrash,
+                    onDismissCrash = { previousCrash = null; runCatching { filesDir.resolve("last-crash.txt").delete() } },
+                    onCopyCrash = { text ->
+                        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Bear Notes crash log", text))
+                    }
                 )
             }
         }
@@ -75,12 +107,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun BearApp(
     notes: List<Note>, activeNote: Note?, onOpen: (String) -> Unit,
-    onCreate: () -> Unit, onClose: () -> Unit, onSave: (String, String) -> Unit, onTrash: () -> Unit
+    onCreate: () -> Unit, onClose: () -> Unit, onSave: (String, String) -> Unit, onTrash: () -> Unit,
+    errorText: String?, onDismissError: () -> Unit, crashText: String?, onDismissCrash: () -> Unit, onCopyCrash: (String) -> Unit
 ) {
     BackHandler(enabled = activeNote != null) { onClose() }
     AnimatedContent(targetState = activeNote, label = "screen-transition") { note ->
         if (note == null) NotesHome(notes, onOpen, onCreate)
         else NoteEditor(note, onClose, onSave, onTrash)
+    }
+    val diagnostic = errorText ?: crashText
+    if (diagnostic != null) {
+        AlertDialog(
+            onDismissRequest = { if (errorText != null) onDismissError() else onDismissCrash() },
+            title = { Text(if (errorText != null) "操作失败（诊断信息）" else "检测到上次异常退出") },
+            text = { Text(diagnostic.take(6000), maxLines = 18, overflow = TextOverflow.Ellipsis) },
+            confirmButton = {
+                TextButton(onClick = { onCopyCrash(diagnostic); if (errorText != null) onDismissError() else onDismissCrash() }) { Text("复制诊断信息") }
+            },
+            dismissButton = { TextButton(onClick = { if (errorText != null) onDismissError() else onDismissCrash() }) { Text("关闭") } }
+        )
     }
 }
 
@@ -152,7 +197,7 @@ private fun NoteRow(note: Note, onClick: () -> Unit) {
 private fun NoteEditor(note: Note, onClose: () -> Unit, onSave: (String, String) -> Unit, onTrash: () -> Unit) {
     var title by remember(note.id) { mutableStateOf(note.title) }
     var body by remember(note.id) { mutableStateOf(note.markdownCache) }
-    var webView by remember { mutableStateOf<WebView?>(null) }
+    val webViewRef = remember(note.id) { arrayOfNulls<WebView>(1) }
     Column(Modifier.fillMaxSize().background(SurfaceWarm).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { onSave(title, body); onClose() }) {
@@ -181,14 +226,22 @@ private fun NoteEditor(note: Note, onClose: () -> Unit, onSave: (String, String)
                     @JavascriptInterface fun onContentChanged(value: String) { body = value }
                 }, "BearBridge")
                 loadUrl("file:///android_asset/editor/index.html")
-                webView = this
+                webViewRef[0] = this
             }
         }, update = { view -> if (view.tag != note.id) { view.tag = note.id; view.evaluateJavascript("window.setNoteContent(${body.toJsString()})", null) } }, modifier = Modifier.fillMaxSize())
     }
     val latestTitle by rememberUpdatedState(title)
     val latestBody by rememberUpdatedState(body)
     val latestSave by rememberUpdatedState(onSave)
-    DisposableEffect(note.id) { onDispose { latestSave(latestTitle, latestBody); webView?.destroy(); webView = null } }
+    DisposableEffect(note.id) {
+        onDispose {
+            latestSave(latestTitle, latestBody)
+            webViewRef[0]?.let { view ->
+                runCatching { view.stopLoading(); view.removeJavascriptInterface("BearBridge"); view.destroy() }
+                webViewRef[0] = null
+            }
+        }
+    }
 }
 
 private fun String.toJsString(): String = buildString {
