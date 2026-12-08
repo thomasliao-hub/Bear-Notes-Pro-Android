@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="light">
+<style>
+:root{--ink:#292724;--muted:#a49d93;--line:#eeeae4;--accent:#d85a58;--paper:#fffefc;--soft:#f5f2ed}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}html,body{margin:0;min-height:100%;background:var(--paper);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans SC",sans-serif}
+body{padding:0 22px 40px}.tools{position:sticky;top:0;z-index:4;display:flex;gap:5px;overflow-x:auto;padding:10px 0;background:linear-gradient(var(--paper) 85%,transparent);scrollbar-width:none}.tools::-webkit-scrollbar{display:none}
+.tools button{border:0;border-radius:10px;background:var(--soft);color:#615b53;min-width:36px;height:34px;font-size:13px;font-weight:650;padding:0 10px}.tools button:active{transform:scale(.94);background:#eee5dc}
+#editor{min-height:55vh;outline:0;font-size:16px;line-height:1.85;overflow-wrap:anywhere;caret-color:var(--accent);padding:8px 0 60px}#editor:empty:before{content:'记录此刻的想法…';color:#c3bcb2;pointer-events:none}
+#editor h1{font-size:1.65em;line-height:1.35;margin:1.05em 0 .45em;letter-spacing:-.04em}#editor h2{font-size:1.35em;line-height:1.4;margin:1em 0 .4em}#editor h3{font-size:1.12em;margin:.9em 0 .35em}#editor blockquote{margin:12px 0;padding:5px 14px;border-left:3px solid var(--accent);background:#d85a5810;color:#77716a;border-radius:0 9px 9px 0}#editor pre{white-space:pre-wrap;background:#f5f2ed;padding:13px;border-radius:12px;font:13px/1.6 ui-monospace,monospace}#editor ul,#editor ol{padding-left:1.5em}#editor hr{border:0;border-top:1px solid var(--line);margin:22px 0}#editor a{color:var(--accent)}
+.status{position:fixed;bottom:8px;right:16px;color:#b4ada3;font-size:10px;pointer-events:none}
+</style>
+</head>
+<body>
+<div class="tools" role="toolbar" aria-label="格式工具">
+<button onclick="fmt('bold')"><b>B</b></button><button onclick="fmt('italic')"><i>I</i></button><button onclick="block('h1')">H1</button><button onclick="block('h2')">H2</button><button onclick="block('h3')">H3</button><button onclick="block('blockquote')">引用</button><button onclick="fmt('insertUnorderedList')">• 列表</button><button onclick="fmt('insertOrderedList')">1. 列表</button><button onclick="fmt('strikeThrough')">删除线</button><button onclick="insertHr()">分隔线</button><button onclick="fmt('removeFormat')">清除</button>
+</div>
+<div id="editor" contenteditable="true" spellcheck="true" autocapitalize="sentences" aria-label="笔记正文"></div>
+<div class="status" id="saveStatus">本地编辑</div>
+<script>
+const editor=document.getElementById('editor');let timer=null;let setting=false;
+function notify(){if(setting)return;clearTimeout(timer);document.getElementById('saveStatus').textContent='正在保存…';timer=setTimeout(()=>{const md=toMarkdown(editor);if(window.BearBridge)BearBridge.onContentChanged(md);document.getElementById('saveStatus').textContent='已同步到本机';},280)}
+editor.addEventListener('input',notify);
+editor.addEventListener('paste',e=>{const text=(e.clipboardData||window.clipboardData).getData('text/plain');if(!text)return;e.preventDefault();const lines=text.replace(/\r\n?/g,'\n').split('\n');const frag=document.createDocumentFragment();lines.forEach((line,i)=>{if(i)frag.appendChild(document.createElement('br'));frag.appendChild(document.createTextNode(line));});const sel=getSelection();if(!sel.rangeCount)return;const range=sel.getRangeAt(0);range.deleteContents();range.insertNode(frag);range.collapse(false);sel.removeAllRanges();sel.addRange(range);notify();});
+function fmt(cmd){editor.focus();document.execCommand(cmd,false,null);notify()}
+function block(tag){editor.focus();document.execCommand('formatBlock',false,tag);notify()}
+function insertHr(){editor.focus();document.execCommand('insertHorizontalRule');notify()}
+function setNoteContent(md){setting=true;editor.innerHTML=fromMarkdown(md||'');setting=false;}
+function fromMarkdown(md){return md.split(/\n{2,}/).map(p=>{const s=p.trim();if(!s)return '';if(/^### /.test(s))return '<h3>'+esc(s.slice(4))+'</h3>';if(/^## /.test(s))return '<h2>'+esc(s.slice(3))+'</h2>';if(/^# /.test(s))return '<h1>'+esc(s.slice(2))+'</h1>';if(/^> /.test(s))return '<blockquote>'+esc(s.slice(2))+'</blockquote>';if(/^---+$/.test(s))return '<hr>';return '<p>'+esc(s).replace(/\n/g,'<br>')+'</p>';}).join('')}
+function esc(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toMarkdown(root){function walk(n){if(n.nodeType===3)return n.nodeValue;if(n.nodeType!==1)return '';const tag=n.tagName.toLowerCase(),v=Array.from(n.childNodes).map(walk).join('');switch(tag){case'h1':return '# '+v+'\n\n';case'h2':return '## '+v+'\n\n';case'h3':return '### '+v+'\n\n';case'p':case'div':return v+'\n\n';case'br':return '\n';case'blockquote':return v.split('\n').map(x=>'> '+x).join('\n')+'\n\n';case'ul':return Array.from(n.children).map(x=>'- '+walk(x).trim()).join('\n')+'\n\n';case'ol':return Array.from(n.children).map((x,i)=>(i+1)+'. '+walk(x).trim()).join('\n')+'\n\n';case'li':return v;case'b':case'strong':return '**'+v+'**';case'i':case'em':return '*'+v+'*';case's':case'del':return '~~'+v+'~~';case'pre':return String.fromCharCode(96,96,96)+'\n'+n.textContent+'\n'+String.fromCharCode(96,96,96)+'\n\n';case'hr':return '---\n\n';default:return v;}}return Array.from(root.childNodes).map(walk).join('').replace(/\n{3,}/g,'\n\n').trim()}
+window.setNoteContent=setNoteContent;
+</script>
+</body></html>
