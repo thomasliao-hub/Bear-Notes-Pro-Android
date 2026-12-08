@@ -109,7 +109,7 @@ private fun NotesHome(notes: List<Note>, onOpen: (String) -> Unit, onCreate: () 
             Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("最近编辑", fontSize = 13.sp, color = Muted, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.weight(1f))
-                Text("\${visible.size} 篇", fontSize = 12.sp, color = Muted)
+                Text("${visible.size} 篇", fontSize = 12.sp, color = Muted)
             }
             if (visible.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -174,7 +174,7 @@ private fun NoteEditor(note: Note, onClose: () -> Unit, onSave: (String, String)
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView, url: String) {
-                        view.evaluateJavascript("window.setNoteContent(\${body.toJsString()})", null)
+                        view.evaluateJavascript("window.setNoteContent(${body.toJsString()})", null)
                     }
                 }
                 addJavascriptInterface(object {
@@ -183,7 +183,7 @@ private fun NoteEditor(note: Note, onClose: () -> Unit, onSave: (String, String)
                 loadUrl("file:///android_asset/editor/index.html")
                 webView = this
             }
-        }, update = { view -> if (view.tag != note.id) { view.tag = note.id; view.evaluateJavascript("window.setNoteContent(\${body.toJsString()})", null) } }, modifier = Modifier.fillMaxSize())
+        }, update = { view -> if (view.tag != note.id) { view.tag = note.id; view.evaluateJavascript("window.setNoteContent(${body.toJsString()})", null) } }, modifier = Modifier.fillMaxSize())
     }
     val latestTitle by rememberUpdatedState(title)
     val latestBody by rememberUpdatedState(body)
@@ -196,5 +196,5 @@ private fun String.toJsString(): String = buildString {
 }
 private fun Long.toRelativeLabel(): String {
     val mins = ((System.currentTimeMillis() - this).coerceAtLeast(0) / 60000)
-    return when { mins < 1 -> "刚刚"; mins < 60 -> "\${mins} 分钟前"; mins < 1440 -> "\${mins / 60} 小时前"; else -> "\${mins / 1440} 天前" }
+    return when { mins < 1 -> "刚刚"; mins < 60 -> "${mins} 分钟前"; mins < 1440 -> "${mins / 60} 小时前"; else -> "${mins / 1440} 天前" }
 }
